@@ -471,15 +471,34 @@ def discover(wait=DISCOVER_WAIT):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "SengledRemote/1.0"
+    protocol_version = "HTTP/1.1"
 
     # --- helpers ---------------------------------------------------------
+    def _send_bytes(self, body, content_type, status=200):
+        """Write one complete response, then close the connection.
+
+        Every response carries an explicit Content-Length and a
+        "Connection: close" header — one request per connection, nothing
+        lingers. If the client hangs up mid-send (Safari abandoning a
+        speculative connection is normal), the pipe/reset error is
+        swallowed here so it never prints a traceback or disturbs the
+        next request.
+        """
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
+        finally:
+            self.close_connection = True
+
     def _send_json(self, obj, status=200):
         body = json.dumps(obj).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self._send_bytes(body, "application/json", status)
 
     def _read_json_body(self):
         try:
@@ -513,6 +532,8 @@ class Handler(BaseHTTPRequestHandler):
                                      "cached_at": _cache_time})
             else:
                 self._send_json({"ok": False, "error": "not found"}, status=404)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return  # client hung up mid-request; nothing to report
         except Exception as e:  # never crash the handler
             log(f"error handling GET {self.path}: {e}")
             self._send_json({"ok": False, "error": f"internal error: {e}"}, status=500)
@@ -524,17 +545,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._handle_cmd()
             else:
                 self._send_json({"ok": False, "error": "not found"}, status=404)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return  # client hung up mid-request; nothing to report
         except Exception as e:
             log(f"error handling POST {self.path}: {e}")
             self._send_json({"ok": False, "error": f"internal error: {e}"}, status=500)
 
     def _serve_index(self):
-        body = INDEX_HTML_BYTES
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self._send_bytes(INDEX_HTML_BYTES, "text/html; charset=utf-8")
 
     def _handle_status(self, parsed):
         qs = parse_qs(parsed.query)
@@ -644,8 +662,24 @@ def banner(host, port):
     print("\n".join(lines), flush=True)
 
 
+class Server(ThreadingHTTPServer):
+    """Threaded HTTP server: one stuck or abandoned connection can never
+    block the page load or the API. Client disconnects (broken pipe,
+    connection reset/aborted) are swallowed silently instead of printing
+    tracebacks; anything else still goes to the default error handler."""
+
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError,
+                            ConnectionAbortedError)):
+            return  # client hung up; nothing to report
+        super().handle_error(request, client_address)
+
+
 def run_server(host, port):
-    server = ThreadingHTTPServer((host, port), Handler)
+    server = Server((host, port), Handler)
     banner(host, server.server_address[1])
     try:
         server.serve_forever()
@@ -680,7 +714,7 @@ def selftest():
         if not cond:
             failures.append(name)
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = Server(("127.0.0.1", 0), Handler)
     port = server.server_address[1]
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
