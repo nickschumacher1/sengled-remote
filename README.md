@@ -89,6 +89,45 @@ python3 bridge.py --selftest      # run the built-in checks and exit
 The bulbs speak JSON over UDP port 9080, e.g.
 `{"func": "set_device_color", "param": {"red": 255, "green": 0, "blue": 0}}`.
 
+## Phone-only setup (iPhone, a-Shell)
+
+No computer needed: the whole remote also exists as **one file**,
+`sengled.py`, with the control page built into it. It runs right on the
+iPhone in a free shell app, and the phone talks to the bulbs over the same
+Wi-Fi it’s already on.
+
+1. Install **a-Shell** from the App Store (free).
+2. Open a-Shell and download the single file from this repo’s raw GitHub
+   URL:
+
+   ```
+   curl -L -o sengled.py https://raw.githubusercontent.com/nickschumacher1/sengled-remote/main/sengled.py
+   ```
+
+   (Or download `sengled.py` in Safari and move it into a-Shell’s folder
+   with the Files app.)
+3. Run it:
+
+   ```
+   python3 sengled.py
+   ```
+
+4. If iOS pops up a **local network** permission prompt (“a-Shell would
+   like to find and connect to devices on your local network”), tap
+   **Allow** — without it the phone can’t reach the bulbs.
+5. Leave a-Shell running, open **Safari**, and go to:
+
+   ```
+   http://127.0.0.1:8787
+   ```
+
+   Tap **Find my bulbs** and you’re in. Share → **Add to Home Screen**
+   makes it sit on the home screen like an app.
+
+**If the page stops loading:** iOS puts a-Shell to sleep when it’s been in
+the background a while. Just reopen a-Shell and run `python3 sengled.py`
+again — your bulb names are saved in the page, so nothing is lost.
+
 ## Credit
 
 The bulb protocol used here comes from the open-source
